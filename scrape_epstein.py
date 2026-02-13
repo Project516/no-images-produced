@@ -91,16 +91,19 @@ async def main():
     parser = argparse.ArgumentParser(description='Scrape Epstein Documents')
     parser.add_argument('--output', default='found_urls.txt', help='Output file for URLs')
     parser.add_argument('--dir', default='downloads', help='Download directory')
-    parser.add_argument('--query', default='no images produced', help='Search query')
+    parser.add_argument('--output', default='found_urls.txt', help='Output file for URLs')
+    parser.add_argument('--dir', default='downloads', help='Download directory')
     args = parser.parse_args()
-
+    
+    query = "no images produced"
+    
     # Setup Playwright
     async with async_playwright() as p:
         browser = await p.chromium.launch(headless=True)
         page = await browser.new_page()
 
         # Search
-        print(f"Searching for '{args.query}'...")
+        print(f"Searching for '{query}'...")
         try:
              # Target the strict Epstein Library search
              search_input = await page.query_selector('#searchInput')
@@ -119,7 +122,7 @@ async def main():
                  
                  print("Filling search input...")
                  await search_input.click()
-                 await search_input.fill(args.query)
+                 await search_input.fill(query)
 
                  await asyncio.sleep(0.5)
                  await search_input.press("Enter")
