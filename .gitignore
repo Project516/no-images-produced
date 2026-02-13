@@ -1,0 +1,9 @@
+__pycache__/
+.venv/
+*.log
+scrape_log.txt
+found_urls.txt
+downloads/
+experiments/
+debug_*
+*.png

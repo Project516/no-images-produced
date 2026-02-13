@@ -94,7 +94,10 @@ async def main():
     parser.add_argument('--query', default='no images produced', help='Search query')
     args = parser.parse_args()
 
-    # ... (existing setup) ...
+    # Setup Playwright
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(headless=True)
+        page = await browser.new_page()
 
         # Search
         print(f"Searching for '{args.query}'...")
