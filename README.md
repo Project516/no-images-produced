@@ -5,7 +5,7 @@ A toolset for scraping and downloading media files (PDFs, Videos, etc.) from the
 ## Features
 
 - **Python Scraper (`scrape_epstein.py`)**:
-  - Automates searching the DOJ Epstein Library for "no images produced".
+  - Automates searching the DOJ Epstein Library for the specific term **"no images produced"** (query is hardcoded).
   - Handles dynamic content loading with Playwright.
   - Extracts direct links to PDFs and other media.
   - Asynchronously downloads files for speed.

@@ -91,16 +91,22 @@ async def main():
     parser = argparse.ArgumentParser(description='Scrape Epstein Documents')
     parser.add_argument('--output', default='found_urls.txt', help='Output file for URLs')
     parser.add_argument('--dir', default='downloads', help='Download directory')
-    parser.add_argument('--output', default='found_urls.txt', help='Output file for URLs')
-    parser.add_argument('--dir', default='downloads', help='Download directory')
     args = parser.parse_args()
     
     query = "no images produced"
+    
+    # Ensure download directory exists
+    os.makedirs(args.dir, exist_ok=True)
+    
+    found_urls = set()
     
     # Setup Playwright
     async with async_playwright() as p:
         browser = await p.chromium.launch(headless=True)
         page = await browser.new_page()
+
+        print("Navigating to https://www.justice.gov/epstein...")
+        await page.goto("https://www.justice.gov/epstein", timeout=60000)
 
         # Search
         print(f"Searching for '{query}'...")
