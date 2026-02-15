@@ -7,7 +7,7 @@ import aiohttp
 from urllib.parse import urlparse, unquote
 import logging
 
-# Configure logging
+# Configure logging - suppress most noise, only show valid discoveries
 logging.basicConfig(
     level=logging.INFO,
     format='%(message)s',
@@ -17,7 +17,14 @@ logging.basicConfig(
     ]
 )
 
-print = logging.info # Override print to log to file and stdout
+def log_valid(msg):
+    logging.info(f"[VALID] {msg}")
+
+def log_debug(msg):
+    # Minimal debug logging to file only if needed, or just suppress
+    pass
+
+print = logging.info # Override print
 
 print("Script starting...")
 
@@ -34,63 +41,48 @@ EXTENSIONS = {
 
 ALL_EXTENSIONS = [ext for sublist in EXTENSIONS.values() for ext in sublist]
 
-async def check_url(session, url):
-    """Checks if a URL exists (status 200) and returns its info."""
+async def download_file(context, url, dest_folder):
+    """Downloads a file using the browser context to preserve session/cookies"""
     try:
-        async with session.head(url, allow_redirects=True, timeout=10) as response:
-            if response.status == 200:
-                length = response.headers.get('Content-Length')
-                content_type = response.headers.get('Content-Type')
-                return {
-                    'url': url,
-                    'status': response.status,
-                    'length': int(length) if length else 0,
-                    'type': content_type
-                }
-            return None
-    except Exception:
-        return None
-
-async def download_file(session, url, dest_folder):
-    """Downloads a file to the destination folder."""
-    try:
-        filename = os.path.basename(urlparse(url).path)
-        if not filename:
-             filename = "downloaded_file" # Fallback
+        response = await context.request.get(url, fail_on_status_code=False)
         
-        filepath = os.path.join(dest_folder, unquote(filename))
+        if response.status != 200:
+            if '.pdf' in url.lower() or '.mp4' in url.lower():
+                print(f"  [-] Failed Status {response.status}: {url}")
+            return False
+            
+        content_type = response.headers.get('content-type', '').lower()
+        if 'html' in content_type:
+            # Likely a redirect or block page
+            return False
+
+        filename_orig = os.path.basename(urlparse(url).path)
+        if not filename_orig: filename_orig = "file"
+        
+        name, ext = os.path.splitext(unquote(filename_orig))
+        if 'video/mp4' in content_type: ext = '.mp4'
+        elif 'application/pdf' in content_type: ext = '.pdf'
+            
+        filepath = os.path.join(dest_folder, f"{name}{ext}")
         
         if os.path.exists(filepath):
-            print(f"  [Exists] {filename}")
             return True
 
-        print(f"  [Downloading] {filename}...")
-        async with session.get(url) as response:
-            if response.status == 200:
-                content_type = response.headers.get('Content-Type', '').lower()
-                if 'html' in content_type:
-                    print(f"  [Skip] {filename} is HTML (likely error page)")
-                    return False
-
-                with open(filepath, 'wb') as f:
-                    while True:
-                        chunk = await response.content.read(1024*1024) # 1MB chunks
-                        if not chunk:
-                            break
-                        f.write(chunk)
-                print(f"  [Done] {filename}")
-                return True
-            else:
-                print(f"  [Failed] {filename} (Status {response.status})")
-                return False
+        log_valid(f"Downloading: {os.path.basename(filepath)}")
+        content = await response.body()
+        with open(filepath, 'wb') as f:
+            f.write(content)
+        return True
     except Exception as e:
-        print(f"  [Error] {filename}: {e}")
+        print(f"  [!] Error: {e}")
         return False
+
 
 async def main():
     parser = argparse.ArgumentParser(description='Scrape Epstein Documents')
     parser.add_argument('--output', default='found_urls.txt', help='Output file for URLs')
     parser.add_argument('--dir', default='downloads', help='Download directory')
+    parser.add_argument('--headful', action='store_true', help='Run browser in headful mode for manual CAPTCHA solving')
     args = parser.parse_args()
     
     query = "no images produced"
@@ -102,122 +94,116 @@ async def main():
     
     # Setup Playwright
     async with async_playwright() as p:
-        browser = await p.chromium.launch(headless=True)
-        page = await browser.new_page()
+        browser = await p.chromium.launch(headless=not args.headful)
+        user_agent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+        # Use stealthier context
+        context = await browser.new_context(
+            user_agent=user_agent
+        )
+        page = await context.new_page()
 
         print("Navigating to https://www.justice.gov/epstein...")
         await page.goto("https://www.justice.gov/epstein", timeout=60000)
+        
+        # Check for CAPTCHA/I am not a robot
+        if await page.query_selector('text="I am not a robot"') or await page.query_selector('.usa-button'):
+            print("\n[ATTENTION] CAPTCHA or 'I am not a robot' detected.")
+            if not args.headful:
+                print(">>> Please run the script with --headful to solve the CAPTCHA.")
+                await browser.close()
+                return
+            else:
+                input(">>> Please solve the CAPTCHA in the browser window and then press Enter here to continue...")
 
-        # Search
-        print(f"Searching for '{query}'...")
-        try:
-             # Target the strict Epstein Library search
-             search_input = await page.query_selector('#searchInput')
-             search_button = await page.query_selector('#searchButton')
-             
-             # Listen for console messages
-             page.on("console", lambda msg: print(f"Browser Console: {msg.text}"))
-             
-             # Listen for network errors and 403s
-             page.on("response", lambda response: print(f"Response: {response.status} {response.url}") if response.status == 403 else None)
-             page.on("requestfailed", lambda request: print(f"Request Failed: {request.url} {request.failure}"))
-
-             if search_input and search_button:
-                 print("Waiting for search script to initialize...")
-                 await asyncio.sleep(3)
-                 
-                 print("Filling search input...")
-                 await search_input.click()
-                 await search_input.fill(query)
-
-                 await asyncio.sleep(0.5)
-                 await search_input.press("Enter")
-                 print("Pressed Enter. Waiting...")
-                 await asyncio.sleep(1)
-                 
-                 # Also click button just in case
-                 await search_button.click()
-                 print("Clicked search button.")
-                 
-                 print("Waiting 10s for potential results...")
-                 await asyncio.sleep(10)
-
-                 # Debug: Screenshot and Results Text
-                 await page.screenshot(path="search_attempt.png")
-                 results = await page.query_selector('#results')
-                 results_text = await results.inner_text() if results else "No results container found"
-                 print(f"Results Content Text: {results_text[:200]}...")
-
-                 # Debug: Check where we are
-                 await page.screenshot(path="debug_results.png")
-                 print("Results screenshot saved.")
-                 content = await page.content()
-                 with open("debug_results.html", "w", encoding="utf-8") as f:
-                    f.write(content)
-                 print("Results HTML saved.")
-
-             else:
-                 print("Could not find #searchInput or #searchButton.")
-
-        except Exception as e:
-             print(f"Search interaction failed: {e}")
+        # Search Interaction
+        print(f"Attempting to search for: '{query}'")
+        search_inputs = [
+            '#edit-search-api-fulltext',
+            'input[aria-label*="Search"]',
+            '#searchInput',
+            'input[placeholder*="Search"]'
+        ]
+        
+        search_input = None
+        for sel in search_inputs:
+            search_input = await page.query_selector(sel)
+            if search_input and await search_input.is_visible():
+                print(f"  Found search box: {sel}")
+                break
+        
+        if search_input:
+            await search_input.fill(query)
+            await search_input.press("Enter")
+            print("  Query submitted. Waiting for results...")
+            await asyncio.sleep(5)
+        else:
+            print("  Could not find search box automatically.")
+            if args.headful:
+                input(">>> Please perform the search manually in the browser and then press Enter here to begin scraping results...")
+            else:
+                print(">>> Automation failed. Run with --headful to handle the search manually.")
+                await browser.close()
+                return
 
         # Pagination Loop
         while True:
-            print("Extracting PDF links from #results...")
-            # Get all links specifically from the results container
-            # We look for ANY link that ends in .pdf locally
-            links = await page.evaluate("""() => {
-                const container = document.getElementById('results');
-                if (!container) return [];
-                return Array.from(container.querySelectorAll('a[href]'))
-                    .map(a => a.href)
-                    .filter(href => href.toLowerCase().includes('.pdf'));
-            }""")
-            
-            print(f"Found {len(links)} PDF links on this page.")
-            
-            # Process Links
-            async with aiohttp.ClientSession() as session:
-                for link in links:
-                    if link in found_urls:
-                        continue
-                    
-                    found_urls.add(link)
-                    # Save to file list immediately
-                    with open(args.output, 'a') as f:
-                        f.write(link + '\n')
-
-                    # Download
-                    await download_file(session, link, args.dir)
-            
-            # Check for Next button
-            # The HTML shows: <div class="pagination" id="pagination"> ... </div>
-            # Usually strict parsing is better. Let's look for a "Next" link.
-            # inspect debug_results.html, pagination usually has a 'Next' or '>' text.
-            # but since I can't interactively check easily, I'll try to find a link with aria-label="Next page" or rel="next"
-            
-            next_button = await page.query_selector('a[rel="next"]')
-            if not next_button:
-                 # Fallback: check text content "Next"
-                 next_button = await page.query_selector('text="Next"')
-            
-            if next_button:
-                print("Clicking Next page...")
-                await next_button.click()
+            try:
+                # Wait for any evidence of results
+                await page.wait_for_load_state('networkidle', timeout=10000)
+                await asyncio.sleep(2)
                 
-                # Wait for loading check
-                try:
-                    await page.wait_for_selector('#loadingMessage', state='visible', timeout=2000)
-                    await page.wait_for_selector('#loadingMessage', state='hidden', timeout=30000)
-                except:
-                    await asyncio.sleep(5)
-            else:
-                print("No more pages.")
+                # Greedy Link Extraction
+                links = await page.evaluate("""() => {
+                    return Array.from(document.querySelectorAll('a'))
+                        .map(a => a.href)
+                        .filter(href => href && (
+                            href.toLowerCase().includes('.pdf') || 
+                            href.toLowerCase().includes('.mp4') ||
+                            href.includes('/epstein/files/')
+                        ));
+                }""")
+                
+                # Use Python set for deduplication, not JS syntax
+                unique_links = list(set(links))
+                print(f"Current Page: {page.url}")
+                print(f"Found {len(unique_links)} potential document links.")
+                
+                for link in unique_links:
+                    if link in found_urls: continue
+                    if await download_file(context, link, args.dir):
+                        found_urls.add(link)
+                        with open(args.output, 'a') as f:
+                            f.write(link + '\n')
+                
+                # Improved Next Page Detection with Query Persistence
+                next_info = await page.evaluate("""() => {
+                    const selectors = ['.pager__item--next a', 'a[rel="next"]', '#next-link a', '.usa-pagination__next-page'];
+                    for (let sel of selectors) {
+                        const el = document.querySelector(sel);
+                        if (el && el.href) return { href: el.href, text: el.innerText };
+                    }
+                    return null;
+                }""")
+
+                if next_info:
+                    next_url = next_info['href']
+                    # Ensure query parameter persists if it's missing from the link
+                    if 'search_api_fulltext' not in next_url:
+                        param = f"search_api_fulltext={query.replace(' ', '+')}"
+                        next_url += ('&' if '?' in next_url else '?') + param
+                    
+                    print(f"Moving to next page: {next_url}")
+                    await page.goto(next_url, timeout=60000)
+                else:
+                    print("No more pages found.")
+                    break
+
+            except Exception as e:
+                print(f"Iteration failed: {e}")
                 break
-        
+
         await browser.close()
-        print("Done.")
+        print(f"Done. Found {len(found_urls)} unique valid files.")
 
 if __name__ == "__main__":
     asyncio.run(main())
