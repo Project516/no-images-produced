@@ -57,12 +57,3 @@ python scrape_epstein.py --output found_urls.txt --dir downloads
 **Arguments:**
 - `--output`: File to save found URLs to (default: `found_urls.txt`).
 - `--dir`: Directory to save downloaded files (default: `downloads`).
-
-## Development
-
-- **`experiments/`**: Contains experimental and debug scripts used during development.
-- **`scrape_epstein.py`**: Main scraper logic.
-
-## License
-
-[MIT](LICENSE)
