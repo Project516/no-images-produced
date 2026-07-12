@@ -21,7 +21,7 @@ A toolset for scraping and downloading media files (PDFs, Videos, etc.) from the
 
 1.  **Clone the repository:**
     ```bash
-    git clone https://github.com/yourusername/no-images-produced.git
+    git clone https://github.com/Project516/no-images-produced.git
     cd no-images-produced
     ```
 
@@ -57,3 +57,4 @@ python scrape_epstein.py --output found_urls.txt --dir downloads
 **Arguments:**
 - `--output`: File to save found URLs to (default: `found_urls.txt`).
 - `--dir`: Directory to save downloaded files (default: `downloads`).
+- `--headful`: Run the browser in visible mode. Use this when the site presents a CAPTCHA so you can solve it manually instead of the script running headless and failing.
